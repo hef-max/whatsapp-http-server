@@ -1,0 +1,4 @@
+node_modules/
+wwa_session/
+.env
+*.log
