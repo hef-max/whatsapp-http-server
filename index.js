@@ -25,13 +25,18 @@ function initWhatsApp() {
   client = new Client({
     authStrategy: new LocalAuth({ dataPath: 'D:\\project\\whatsapp-mcp\\wwa_session' }),
     puppeteer: {
-      headless: true,
+      headless: 'new',
       executablePath: 'C:\\Users\\HEFRY ANESTI\\.cache\\puppeteer\\chrome\\win64-150.0.7871.24\\chrome-win64\\chrome.exe',
       args: [
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-gpu',
+        '--headless=new',
+        '--hide-scrollbars',
+        '--mute-audio',
+        '--window-position=-32000,-32000',
+        '--window-size=1,1',
       ],
     },
   });
@@ -138,6 +143,32 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'wa_analyze_media',
+      description: 'Download and analyze an image/media from a WhatsApp message using Claude Vision AI. Returns a detailed description of the image content.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          chat_id: {
+            type: 'string',
+            description: 'Chat ID from wa_get_chats (e.g. 628123456789@c.us)',
+          },
+          msg_id: {
+            type: 'string',
+            description: 'Message ID from wa_get_messages (the id field)',
+          },
+          prompt: {
+            type: 'string',
+            description: 'Optional custom prompt/question about the image (default: describe the image)',
+          },
+          fetch_limit: {
+            type: 'number',
+            description: 'How many recent messages to search for the msg_id (default: 50)',
+          },
+        },
+        required: ['chat_id', 'msg_id'],
+      },
+    },
+    {
       name: 'wa_get_contact',
       description: 'Get contact info by phone number',
       inputSchema: {
@@ -233,6 +264,47 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         timestamp: new Date(m.timestamp * 1000).toISOString(),
       }));
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
+
+    if (name === 'wa_analyze_media') {
+      const chat = await client.getChatById(args.chat_id);
+      const messages = await chat.fetchMessages({ limit: args?.fetch_limit || 50 });
+      const msg = messages.find((m) => m.id._serialized === args.msg_id);
+      if (!msg) {
+        return { content: [{ type: 'text', text: `Message not found: ${args.msg_id}` }], isError: true };
+      }
+      if (!msg.hasMedia) {
+        return { content: [{ type: 'text', text: 'This message has no media to analyze.' }], isError: true };
+      }
+      const media = await msg.downloadMedia();
+      if (!media) {
+        return { content: [{ type: 'text', text: 'Failed to download media from message.' }], isError: true };
+      }
+
+      const supportedImageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+      if (!supportedImageTypes.includes(media.mimetype)) {
+        return {
+          content: [{
+            type: 'text',
+            text: `Media type "${media.mimetype}" is not a supported image type for vision analysis. Supported: ${supportedImageTypes.join(', ')}`,
+          }],
+          isError: true,
+        };
+      }
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Media info — Type: ${media.mimetype}, Filename: ${media.filename || '(unnamed)'}${args?.prompt ? `\nPrompt: ${args.prompt}` : ''}`,
+          },
+          {
+            type: 'image',
+            data: media.data,
+            mimeType: media.mimetype,
+          },
+        ],
+      };
     }
 
     if (name === 'wa_get_contact') {
